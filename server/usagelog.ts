@@ -201,18 +201,25 @@ export function recordCodexUsage(ctx: UsageCtx, threadId: string, turnId: string
 export function flushUsage(all = true): void {
   const now = Date.now();
   const out = new Map<string, string[]>();
+  let taken: [string | symbol, Pending][] = [];
   for (const [k, p] of pending) {
     if (!all && now - p.seen < 20_000) continue;
     pending.delete(k);
+    taken.push([k, p]);
     const day = dayOf(p.row.t);
     out.set(day, [...(out.get(day) ?? []), JSON.stringify(p.row)]);
   }
   if (!out.size) return;
   try {
     fs.mkdirSync(usageDir(), { recursive: true });
-    for (const [day, lines] of out) fs.appendFileSync(path.join(usageDir(), `${day}.jsonl`), lines.join('\n') + '\n');
+    for (const [day, lines] of out) {
+      fs.appendFileSync(path.join(usageDir(), `${day}.jsonl`), lines.join('\n') + '\n');
+      taken = taken.filter(([, p]) => dayOf(p.row.t) !== day);
+    }
   } catch (e) {
     console.warn(`taskdesk: usage ledger: ${(e as Error).message}`);
+    // Rows not written go back to the queue; the 10 s timer tries them again.
+    for (const [k, p] of taken) if (!pending.has(k)) pending.set(k, p);
   }
 }
 

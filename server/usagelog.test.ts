@@ -188,3 +188,17 @@ test('summary category: a deleted task counts as "other", an existing task witho
   assert.equal(u.categoryFor('gone1234'), 'other');
   assert.equal(u.categoryFor('k:orchestrator'), 'other');
 });
+
+test('rows survive a failed append and are written by the next flush', (t) => {
+  const mine = () => u.loadRows(Date.now() - 60_000).filter((r) => r.task === 'diskfull1');
+  t.mock.method(console, 'warn', () => {});
+  u.observeUsage({ task: 'diskfull1', kind: 'task' }, msg('d1', 7));
+  const real = fs.appendFileSync;
+  let calls = 0;
+  t.mock.method(fs, 'appendFileSync', (file: fs.PathOrFileDescriptor, data: string) => {
+    if (calls++ > 0) return real(file, data);
+    throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+  });
+  u.flushUsage();
+  assert.deepEqual(mine().map((r) => r.o), [7], 'the row from the failed write is written by the next flush');
+});
