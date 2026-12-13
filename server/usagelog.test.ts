@@ -202,3 +202,27 @@ test('rows survive a failed append and are written by the next flush', (t) => {
   u.flushUsage();
   assert.deepEqual(mine().map((r) => r.o), [7], 'the row from the failed write is written by the next flush');
 });
+
+test('a failed append does not write a row twice that is already on disk', (t) => {
+  const mine = () => u.loadRows(Date.now() - 60_000).filter((r) => r.task === 'diskfull2');
+  t.mock.method(console, 'warn', () => {});
+  u.flushUsage();
+  u.observeUsage({ task: 'diskfull2', kind: 'task' }, msg('p1', 7));
+  u.observeUsage({ task: 'diskfull2', kind: 'task' }, msg('p2', 11));
+  const real = fs.appendFileSync;
+  let room = 1; // the disk takes one more row, refuses the next write, then has room again
+  t.mock.method(fs, 'appendFileSync', (file: fs.PathOrFileDescriptor, data: string) => {
+    if (!String(file).endsWith('.jsonl') || room < 0) return real(file, data);
+    const end = data.indexOf('\n') + 1;
+    if (room === 1) {
+      real(file, data.slice(0, end));
+      room = 0;
+      if (end === data.length) return;
+    }
+    room = -1;
+    throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+  });
+  u.flushUsage();
+  u.flushUsage();
+  assert.deepEqual(mine().map((r) => r.o), [7, 11]);
+});

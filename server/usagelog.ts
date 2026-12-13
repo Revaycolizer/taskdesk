@@ -200,26 +200,25 @@ export function recordCodexUsage(ctx: UsageCtx, threadId: string, turnId: string
 /** Writes the rows whose id was quiet for 20 s (all of them with `all`, e.g. when the service stops). */
 export function flushUsage(all = true): void {
   const now = Date.now();
-  const out = new Map<string, string[]>();
-  let taken: [string | symbol, Pending][] = [];
+  const taken: [string | symbol, Pending][] = [];
   for (const [k, p] of pending) {
     if (!all && now - p.seen < 20_000) continue;
     pending.delete(k);
     taken.push([k, p]);
-    const day = dayOf(p.row.t);
-    out.set(day, [...(out.get(day) ?? []), JSON.stringify(p.row)]);
   }
-  if (!out.size) return;
+  if (!taken.length) return;
+  let done = 0;
   try {
     fs.mkdirSync(usageDir(), { recursive: true });
-    for (const [day, lines] of out) {
-      fs.appendFileSync(path.join(usageDir(), `${day}.jsonl`), lines.join('\n') + '\n');
-      taken = taken.filter(([, p]) => dayOf(p.row.t) !== day);
+    // One row per append, so a failed write never puts back a row that is already on disk.
+    for (const [, p] of taken) {
+      fs.appendFileSync(path.join(usageDir(), `${dayOf(p.row.t)}.jsonl`), JSON.stringify(p.row) + '\n');
+      done++;
     }
   } catch (e) {
     console.warn(`taskdesk: usage ledger: ${(e as Error).message}`);
     // Rows not written go back to the queue; the 10 s timer tries them again.
-    for (const [k, p] of taken) if (!pending.has(k)) pending.set(k, p);
+    for (const [k, p] of taken.slice(done)) if (!pending.has(k)) pending.set(k, p);
   }
 }
 
